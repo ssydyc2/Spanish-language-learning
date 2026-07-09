@@ -80,6 +80,13 @@ Run a headless smoke test:
 godot --headless --path godot --quit-after 2
 ```
 
+Run the HD-2D scene smoke test (Compatibility/OpenGL is used only for headless CI):
+
+```sh
+godot --headless --rendering-method gl_compatibility --rendering-driver opengl3 \
+  --path godot --script res://tests/SmokeTest.gd
+```
+
 The app logic is intentionally small and data-driven:
 
 - `godot/scripts/Main.gd`: village maps, player movement, camera, portals, NPC interaction
