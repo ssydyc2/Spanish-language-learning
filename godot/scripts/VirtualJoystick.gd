@@ -16,11 +16,24 @@ func _ready() -> void:
 
 func _draw() -> void:
     var center := size * 0.5
-    draw_circle(center, pad_radius, Color(0.02, 0.03, 0.03, 0.42))
-    draw_arc(center, pad_radius, 0.0, TAU, 64, Color(1, 1, 1, 0.26), 2.0)
-    draw_circle(center, pad_radius * 0.68, Color(1, 1, 1, 0.08))
-    draw_circle(center + knob_offset, knob_radius, Color(0.17, 0.56, 0.48, 0.95))
-    draw_arc(center + knob_offset, knob_radius, 0.0, TAU, 32, Color(1, 1, 1, 0.65), 2.0)
+    var outer := _regular_polygon(center, pad_radius, 12)
+    var inner := _regular_polygon(center, pad_radius * 0.7, 12)
+    var knob := _regular_polygon(center + knob_offset, knob_radius, 8)
+    draw_colored_polygon(outer, Color(0.08, 0.035, 0.045, 0.7))
+    draw_polyline(outer + PackedVector2Array([outer[0]]), Color(0.9, 0.67, 0.34, 0.62), 2.0, false)
+    draw_colored_polygon(inner, Color(0.88, 0.64, 0.32, 0.08))
+    draw_line(center + Vector2(-pad_radius * 0.44, 0), center + Vector2(pad_radius * 0.44, 0), Color(1, 0.86, 0.6, 0.15), 2.0, false)
+    draw_line(center + Vector2(0, -pad_radius * 0.44), center + Vector2(0, pad_radius * 0.44), Color(1, 0.86, 0.6, 0.15), 2.0, false)
+    draw_colored_polygon(knob, Color(0.58, 0.25, 0.14, 0.96))
+    draw_polyline(knob + PackedVector2Array([knob[0]]), Color(1.0, 0.84, 0.5, 0.88), 2.0, false)
+
+
+func _regular_polygon(center: Vector2, radius: float, sides: int) -> PackedVector2Array:
+    var points := PackedVector2Array()
+    for index in range(sides):
+        var angle := -PI / 2.0 + TAU * float(index) / float(sides)
+        points.append(center + Vector2(cos(angle), sin(angle)) * radius)
+    return points
 
 
 func _gui_input(event: InputEvent) -> void:

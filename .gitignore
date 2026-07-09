@@ -8,6 +8,8 @@ xcuserdata/
 godot/.godot/
 godot/build/
 godot/export_presets.cfg
+# Godot regenerates import metadata for the generated number-course audio.
+godot/data/audio/numbers/*.mp3.import
 
 # Local secrets and machine-specific config.
 seven_eleven_key
