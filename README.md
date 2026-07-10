@@ -51,13 +51,13 @@ The game-first prototype lives in `godot/` and is intended to become the main im
 It currently includes:
 
 - a Godot 4 project with `res://scenes/Main.tscn` as the entry scene
-- a Blender-authored true-3D Andean village with connected lower and 2.2m-elevated streets, plus 2D school, cafe, and library interiors
-- real 3D stone roads, retaining walls, twin stairways, terracotta roofs, carved balconies, arcades, shutters, and highland planting
-- a 48×64 directional student rendered entirely as a depth-tested `AnimatedSprite3D`, with six-frame walks at 7.5 fps
-- a native 844×390 world viewport with nearest-neighbor pixel textures and stable warm-light/cool-shadow grading, while the HUD remains independently sharp
+- an all-2D, three-quarter-view 1824×862 Andean village explored through a centered 844×390 camera, with matching school, cafe, and library interiors
+- reference-matched high-detail pixel art for terracotta roofs, carved balconies, woven textiles, plants, furniture, a cat, a dog, and an alpaca
+- a detailed chibi 56×72 student with four-frame directional walks at 8 fps and two-frame idle loops
+- separate two-frame cat, dog, and alpaca characters with rotating bilingual conversations
+- a fixed 844×390 mobile camera viewport, immediate player-centered outdoor following, and independently sharp text HUD
 - free player movement with keyboard, tap-to-move, and a circular mobile joystick
-- a three-quarter orthographic village camera with tier interpolation, plus retained interior zoom controls
-- gravity, floor snapping, 45-degree slope limits, and hidden ramps under both visible stairways
+- integer-position cameras, nearest-neighbor textures, and baked palette lighting without post-processing blur or color drift
 - enterable school, cafe, and library scenes
 - a scholar inside the library who opens a simple Spanish quiz
 - a teacher inside the school who opens course study, starting with a Spanish numbers course
@@ -82,7 +82,7 @@ Run a headless smoke test:
 godot --headless --path godot --quit-after 2
 ```
 
-Run the HD-2D scene smoke test (Compatibility/OpenGL is used only for headless CI):
+Run the all-2D pixel scene smoke test (Compatibility/OpenGL is used only for headless CI):
 
 ```sh
 godot --headless --rendering-method gl_compatibility --rendering-driver opengl3 \
@@ -91,20 +91,21 @@ godot --headless --rendering-method gl_compatibility --rendering-driver opengl3 
 
 The app logic is intentionally small and data-driven:
 
-- `godot/scripts/Main.gd`: fixed-resolution mixed 3D/2D rendering, movement, location switching, portals, and NPC interaction
-- `godot/scripts/Village3D.gd`: two-tier collision, stair ramps, camera, portals, and golden-hour 3D lighting
-- `godot/blender/build_andean_village.py`: reproducible Blender source and optimized GLB generation
+- `godot/scripts/Main.gd`: fixed-resolution 2D rendering, movement, location switching, portals, and NPC interaction
+- `godot/scripts/CuteVillage.gd`: reference-matched village background, walkable plaza and lane, portals, and spawns
+- `godot/scripts/CuteInterior.gd`: shared reference-matched school, cafe, and library runtime with furniture collision
 - `godot/scripts/VirtualJoystick.gd`: mobile movement control
 - `godot/scripts/QuizPanel.gd`: scholar quiz UI and vocabulary loading
 - `godot/scripts/NumberLessonPanel.gd`: teacher number rules and number drills
 
-Rebuild the outdoor model after changing the Blender script:
+Rebuild the runtime pixel assets after changing a generated source:
 
 ```sh
-blender --background --factory-startup --python godot/blender/build_andean_village.py
+python3 tools/process_generated_hd_art.py
 ```
 
-The source is saved to `blender_assets/andean_village.blend`; Godot imports `godot/assets/models/andean_village.glb`.
+The processor preserves the 1824×862 village world, crops the three interior backgrounds to 844×390, and extracts the transparent human and animal sheets into runtime frame strips under `godot/assets/art/hd_pixel/`. `godot/tools/CapturePixelScenes.gd` captures the village center, each outdoor building entrance, and all three interiors for visual QA.
+The approved visual reference, generation prompts, and full-size generated sources are kept under `design/` and stay outside the Godot project so they are not exported with the mobile build.
 
 ## iOS/mobile assets
 

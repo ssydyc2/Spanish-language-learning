@@ -35,4 +35,3 @@ renderer/rendering_method.mobile="mobile"
 2d/snap/snap_2d_vertices_to_pixel=true
 textures/default_filters/use_nearest_mipmap_filter=false
 textures/vram_compression/import_etc2_astc=true
-lights_and_shadows/directional_shadow/size=4096
