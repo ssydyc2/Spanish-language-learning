@@ -1,0 +1,15 @@
+[gd_scene load_steps=2 format=3 uid="uid://spanish_quest_village_2d"]
+
+[ext_resource type="Script" path="res://scripts/CuteVillage.gd" id="1_village"]
+
+[node name="Village" type="Node2D"]
+script = ExtResource("1_village")
+scene_id = "village"
+title = "Pueblo Español"
+subtitle = "A warm little Andean village for learning Spanish."
+default_status = "Explore both streets and visit the school, library, and café."
+map_size = Vector2(1824, 862)
+default_camera_zoom = 1.0
+minimum_camera_zoom = 1.0
+movement_scale = Vector2(1, 0.86)
+allow_camera_zoom = false
