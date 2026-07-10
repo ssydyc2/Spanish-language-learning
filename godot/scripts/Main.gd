@@ -1,24 +1,30 @@
 extends Node
 
-const PLAYER_TEXTURE := "res://assets/art/player_avatar.png"
-const PLAYER_RUN_TEXTURE := "res://assets/art/player_run_spritesheet.png"
-const PLAYER_RUN_FRONT_TEXTURE := "res://assets/art/player_run_front_spritesheet.png"
-const PLAYER_RUN_BACK_TEXTURE := "res://assets/art/player_run_back_spritesheet.png"
-const PLAYER_SPRITE_HEIGHT_2D := 142.0
+const PLAYER_RUN_TEXTURE := "res://assets/art/village/student_walk_side.png"
+const PLAYER_RUN_FRONT_TEXTURE := "res://assets/art/village/student_walk_front.png"
+const PLAYER_RUN_BACK_TEXTURE := "res://assets/art/village/student_walk_back.png"
+const WORLD_RENDER_SIZE := Vector2i(844, 390)
+const PLAYER_FRAME_SIZE := Vector2i(48, 64)
+const PLAYER_SPRITE_HEIGHT_2D := 64.0
 const PLAYER_RUN_FRAME_COUNT := 6
+const PLAYER_ANIMATION_FPS := 7.5
+const VILLAGE_SCREEN_PIXEL_SIZE := 17.2 / 390.0
+const PLAYER_SPRITE_CENTER_HEIGHT_3D := 1.29
 const CAMERA_EDGE_PADDING := 12.0
 const MIN_CAMERA_ZOOM := 0.58
 const MAX_CAMERA_ZOOM := 1.8
 const MOVEMENT_COLLISION_LAYER := 1
 const VILLAGE_SCENE := "res://scenes/locations/Village3D.tscn"
 
-const INTERIOR_SCENES := {
+const LOCATION_SCENES := {
+	"village": VILLAGE_SCENE,
 	"school": "res://scenes/locations/School.tscn",
 	"cafe": "res://scenes/locations/Cafe.tscn",
 	"library": "res://scenes/locations/Library.tscn"
 }
 
-const INTERIOR_TITLES := {
+const LOCATION_TITLES := {
+	"village": ["Pueblo Español", "Spanish Village"],
 	"school": ["Escuela del Pueblo", "Village School"],
 	"cafe": ["Café del Pueblo", "Village Cafe"],
 	"library": ["Biblioteca del Pueblo", "Village Library"]
@@ -32,7 +38,11 @@ var active_touch_positions := {}
 var pinch_distance := 0.0
 var player_is_moving := false
 var transition_in_progress := false
+var last_direction_2d := Vector2.DOWN
+var last_direction_3d := "down"
 
+var world_viewport: SubViewport
+var world_display: TextureRect
 var world_3d: Node3D
 var village: Node3D
 var player_3d: CharacterBody3D
@@ -40,8 +50,6 @@ var player_sprite_3d: AnimatedSprite3D
 var player_shadow_3d: MeshInstance3D
 var active_portal_3d: Area3D
 var ignored_spawn_portal_3d: Area3D
-var last_direction_3d := "down"
-
 var world_2d: Node2D
 var location_holder_2d: Node2D
 var current_location_2d: Node2D
@@ -75,24 +83,24 @@ var prompted_character_name := ""
 var practice_prompt_mode := "practice"
 
 @export var player_speed_2d := 210.0
-@export var player_speed_3d := 5.2
+@export var player_speed_3d := 4.6
 
 
 func _ready() -> void:
 	randomize()
-	_build_world_3d()
 	_build_world_2d()
+	_build_world_3d()
 	_build_ui()
 	_load_location("village", "Start")
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if transition_in_progress or _ui_blocks_movement():
 		_stop_players()
 		return
 
 	if active_mode == "3d":
-		_update_movement_3d()
+		_update_movement_3d(delta)
 		_update_interaction_3d()
 	else:
 		_update_movement_2d()
@@ -110,9 +118,10 @@ func _process(_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if active_mode != "2d":
+	if active_mode == "3d":
 		return
-
+	if not _camera_zoom_allowed_2d():
+		return
 	if event is InputEventMagnifyGesture:
 		_set_zoom_2d(camera_zoom * event.factor)
 		return
@@ -130,62 +139,37 @@ func _unhandled_input(event: InputEvent) -> void:
 		_update_pinch_zoom()
 
 
-func _build_world_3d() -> void:
-	world_3d = Node3D.new()
-	world_3d.name = "World3D"
-	add_child(world_3d)
-
-	var packed_village: PackedScene = load(VILLAGE_SCENE)
-	village = packed_village.instantiate()
-	world_3d.add_child(village)
-
-	player_3d = CharacterBody3D.new()
-	player_3d.name = "Player3D"
-	player_3d.collision_layer = MOVEMENT_COLLISION_LAYER
-	player_3d.collision_mask = MOVEMENT_COLLISION_LAYER
-	player_3d.floor_snap_length = 0.2
-	world_3d.add_child(player_3d)
-
-	var collision := CollisionShape3D.new()
-	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.34
-	capsule.height = 1.45
-	collision.shape = capsule
-	collision.position.y = 0.72
-	player_3d.add_child(collision)
-
-	player_shadow_3d = MeshInstance3D.new()
-	player_shadow_3d.name = "ContactShadow"
-	var shadow_mesh := QuadMesh.new()
-	shadow_mesh.size = Vector2(1.05, 0.42)
-	var shadow_material := StandardMaterial3D.new()
-	shadow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	shadow_material.albedo_color = Color(0.08, 0.045, 0.08, 0.34)
-	shadow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	shadow_mesh.material = shadow_material
-	player_shadow_3d.mesh = shadow_mesh
-	player_shadow_3d.position = Vector3(0.0, 0.035, 0.0)
-	player_shadow_3d.rotation.x = -PI / 2.0
-	player_3d.add_child(player_shadow_3d)
-
-	player_sprite_3d = AnimatedSprite3D.new()
-	player_sprite_3d.name = "PixelHero"
-	player_sprite_3d.sprite_frames = _build_player_sprite_frames_3d()
-	player_sprite_3d.animation = "idle_down"
-	player_sprite_3d.position = Vector3(0.0, 1.2, 0.0)
-	player_sprite_3d.pixel_size = 0.00305
-	player_sprite_3d.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	player_sprite_3d.shaded = true
-	player_sprite_3d.double_sided = true
-	player_sprite_3d.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	player_sprite_3d.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
-	player_3d.add_child(player_sprite_3d)
-
-
 func _build_world_2d() -> void:
+	world_viewport = SubViewport.new()
+	world_viewport.name = "WorldViewport"
+	world_viewport.size = WORLD_RENDER_SIZE
+	world_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	world_viewport.handle_input_locally = false
+	world_viewport.gui_disable_input = true
+	world_viewport.snap_2d_transforms_to_pixel = true
+	world_viewport.snap_2d_vertices_to_pixel = true
+	world_viewport.msaa_3d = Viewport.MSAA_2X
+	world_viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	world_viewport.use_taa = false
+	world_viewport.use_debanding = false
+	add_child(world_viewport)
+
+	world_display = TextureRect.new()
+	world_display.name = "PixelPerfectWorld"
+	world_display.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	world_display.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	world_display.stretch_mode = TextureRect.STRETCH_SCALE
+	world_display.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	world_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	world_display.texture = world_viewport.get_texture()
+	var post_material := ShaderMaterial.new()
+	post_material.shader = load("res://shaders/hd2d_pixel_grade.gdshader")
+	world_display.material = post_material
+	add_child(world_display)
+
 	world_2d = Node2D.new()
 	world_2d.name = "World2D"
-	add_child(world_2d)
+	world_viewport.add_child(world_2d)
 
 	location_holder_2d = Node2D.new()
 	location_holder_2d.name = "LocationHolder"
@@ -197,22 +181,23 @@ func _build_world_2d() -> void:
 	player_2d.collision_mask = MOVEMENT_COLLISION_LAYER
 	world_2d.add_child(player_2d)
 
-	player_shadow_2d = _ellipse_polygon(Vector2(60, 18), Color(0, 0, 0, 0.28))
+	player_shadow_2d = _ellipse_polygon(Vector2(28, 8), Color(0.06, 0.08, 0.12, 0.42))
 	player_shadow_2d.z_index = 9
 	player_2d.add_child(player_shadow_2d)
 
 	player_sprite_2d = AnimatedSprite2D.new()
 	player_sprite_2d.sprite_frames = _build_player_sprite_frames_2d()
-	player_sprite_2d.play("idle")
+	player_sprite_2d.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	player_sprite_2d.play("idle_down")
 	player_sprite_2d.position = Vector2(0, -PLAYER_SPRITE_HEIGHT_2D / 2.0)
 	player_sprite_2d.z_index = 20
 	player_2d.add_child(player_sprite_2d)
-	player_sprite_2d_base_scale = _scale_for_texture_height(load(PLAYER_TEXTURE), PLAYER_SPRITE_HEIGHT_2D)
+	player_sprite_2d_base_scale = 1.0
 	player_sprite_2d.scale = Vector2.ONE * player_sprite_2d_base_scale
 
 	var collision := CollisionShape2D.new()
 	var circle := CircleShape2D.new()
-	circle.radius = 16
+	circle.radius = 8
 	collision.shape = circle
 	player_2d.add_child(collision)
 
@@ -221,9 +206,66 @@ func _build_world_2d() -> void:
 	world_2d.add_child(camera_2d)
 
 
+func _build_world_3d() -> void:
+	world_3d = Node3D.new()
+	world_3d.name = "World3D"
+	world_viewport.add_child(world_3d)
+
+	var packed_village: PackedScene = load(VILLAGE_SCENE)
+	village = packed_village.instantiate()
+	world_3d.add_child(village)
+
+	player_3d = CharacterBody3D.new()
+	player_3d.name = "Player3D"
+	player_3d.collision_layer = MOVEMENT_COLLISION_LAYER
+	player_3d.collision_mask = MOVEMENT_COLLISION_LAYER
+	player_3d.floor_snap_length = 0.5
+	player_3d.floor_max_angle = deg_to_rad(45.0)
+	player_3d.floor_stop_on_slope = true
+	world_3d.add_child(player_3d)
+
+	var collision := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.30
+	capsule.height = 1.35
+	collision.shape = capsule
+	collision.position.y = 0.68
+	player_3d.add_child(collision)
+
+	player_shadow_3d = MeshInstance3D.new()
+	player_shadow_3d.name = "ContactShadow"
+	var shadow_mesh := QuadMesh.new()
+	shadow_mesh.size = Vector2(0.72, 0.28)
+	var shadow_material := StandardMaterial3D.new()
+	shadow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shadow_material.albedo_color = Color(0.04, 0.05, 0.09, 0.24)
+	shadow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shadow_mesh.material = shadow_material
+	player_shadow_3d.mesh = shadow_mesh
+	player_shadow_3d.position = Vector3(0, 0.035, 0)
+	player_shadow_3d.rotation.x = -PI / 2.0
+	player_3d.add_child(player_shadow_3d)
+
+	player_sprite_3d = AnimatedSprite3D.new()
+	player_sprite_3d.name = "PixelStudent3D"
+	player_sprite_3d.sprite_frames = _build_player_sprite_frames_2d()
+	player_sprite_3d.animation = "idle_down"
+	player_sprite_3d.position = Vector3(0, PLAYER_SPRITE_CENTER_HEIGHT_3D, 0)
+	player_sprite_3d.pixel_size = VILLAGE_SCREEN_PIXEL_SIZE
+	player_sprite_3d.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	player_sprite_3d.shaded = false
+	player_sprite_3d.double_sided = true
+	player_sprite_3d.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	player_sprite_3d.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	player_sprite_3d.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
+	player_sprite_3d.visible = true
+	player_3d.add_child(player_sprite_3d)
+
+
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	layer.name = "SharedHUD"
+	layer.layer = 10
 	add_child(layer)
 
 	var root := Control.new()
@@ -279,8 +321,8 @@ func _build_location_plaque(root: Control) -> void:
 	plaque.anchor_bottom = 0.0
 	plaque.offset_left = 18
 	plaque.offset_top = 16
-	plaque.offset_right = 280
-	plaque.offset_bottom = 86
+	plaque.offset_right = 252
+	plaque.offset_bottom = 76
 	plaque.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.055, 0.06, 0.84), Color("#e5b76a"), 2, 7))
 	root.add_child(plaque)
 
@@ -296,7 +338,7 @@ func _build_location_plaque(root: Control) -> void:
 	margin.add_child(labels)
 
 	location_primary_label = Label.new()
-	location_primary_label.add_theme_font_size_override("font_size", 20)
+	location_primary_label.add_theme_font_size_override("font_size", 18)
 	location_primary_label.add_theme_color_override("font_color", Color("#ffe2a4"))
 	location_primary_label.add_theme_color_override("font_shadow_color", Color(0.1, 0.04, 0.02, 0.8))
 	location_primary_label.add_theme_constant_override("shadow_offset_x", 2)
@@ -318,8 +360,8 @@ func _build_context_controls(root: Control) -> void:
 	joystick.anchor_right = 0.0
 	joystick.anchor_bottom = 1.0
 	joystick.offset_left = 18
-	joystick.offset_top = -132
-	joystick.offset_right = 130
+	joystick.offset_top = -116
+	joystick.offset_right = 114
 	joystick.offset_bottom = -20
 	joystick.vector_changed.connect(_on_joystick_vector_changed)
 	root.add_child(joystick)
@@ -331,11 +373,11 @@ func _build_context_controls(root: Control) -> void:
 	interact_button.anchor_top = 1.0
 	interact_button.anchor_right = 1.0
 	interact_button.anchor_bottom = 1.0
-	interact_button.offset_left = -190
-	interact_button.offset_top = -92
-	interact_button.offset_right = -22
-	interact_button.offset_bottom = -28
-	interact_button.add_theme_font_size_override("font_size", 17)
+	interact_button.offset_left = -166
+	interact_button.offset_top = -78
+	interact_button.offset_right = -18
+	interact_button.offset_bottom = -22
+	interact_button.add_theme_font_size_override("font_size", 15)
 	interact_button.add_theme_color_override("font_color", Color("#fff0c2"))
 	interact_button.add_theme_stylebox_override("normal", _panel_style(Color(0.16, 0.07, 0.06, 0.9), Color("#e5b76a"), 3, 8))
 	interact_button.add_theme_stylebox_override("hover", _panel_style(Color(0.28, 0.11, 0.07, 0.95), Color("#ffd58d"), 3, 8))
@@ -350,10 +392,10 @@ func _build_context_controls(root: Control) -> void:
 	hint_panel.anchor_top = 1.0
 	hint_panel.anchor_right = 0.5
 	hint_panel.anchor_bottom = 1.0
-	hint_panel.offset_left = -175
-	hint_panel.offset_top = -84
-	hint_panel.offset_right = 175
-	hint_panel.offset_bottom = -25
+	hint_panel.offset_left = -150
+	hint_panel.offset_top = -72
+	hint_panel.offset_right = 150
+	hint_panel.offset_bottom = -20
 	hint_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.075, 0.045, 0.055, 0.82), Color(0.88, 0.68, 0.36, 0.65), 1, 6))
 	root.add_child(hint_panel)
 
@@ -436,7 +478,7 @@ func _dialog_button() -> Button:
 func _load_location(next_scene_id: String, spawn_name: String) -> void:
 	if next_scene_id == "village":
 		_activate_village(spawn_name)
-	elif INTERIOR_SCENES.has(next_scene_id):
+	elif LOCATION_SCENES.has(next_scene_id):
 		_activate_interior(next_scene_id, spawn_name)
 	else:
 		push_warning("Unknown location: %s" % next_scene_id)
@@ -447,13 +489,19 @@ func _activate_village(spawn_name: String) -> void:
 	current_scene_id = "village"
 	world_3d.visible = true
 	world_2d.visible = false
-	village.camera.current = true
+	if village.camera != null:
+		village.camera.current = true
+		village.camera.make_current()
 	camera_2d.enabled = false
 	_stop_players()
+	for child in location_holder_2d.get_children():
+		child.queue_free()
+	current_location_2d = null
 	player_3d.global_position = village.get_spawn_position(spawn_name)
 	ignored_spawn_portal_3d = _find_overlapping_portal_3d()
 	active_portal_3d = null
 	village.update_camera(player_3d.global_position, true)
+	_update_player_visual_3d()
 	_set_location_text(village.title_primary, village.title_secondary)
 	_hide_context()
 
@@ -463,20 +511,22 @@ func _activate_interior(scene_id: String, spawn_name: String) -> void:
 	current_scene_id = scene_id
 	world_3d.visible = false
 	world_2d.visible = true
-	village.camera.current = false
+	if village.camera != null:
+		village.camera.current = false
 	camera_2d.enabled = true
 	camera_2d.make_current()
 	_stop_players()
 	for child in location_holder_2d.get_children():
 		child.queue_free()
 
-	var packed_scene: PackedScene = load(INTERIOR_SCENES[scene_id])
+	var packed_scene: PackedScene = load(LOCATION_SCENES[scene_id])
 	current_location_2d = packed_scene.instantiate()
 	location_holder_2d.add_child(current_location_2d)
-	camera_zoom = _minimum_camera_zoom_2d()
+	var minimum_zoom := _minimum_camera_zoom_2d()
+	camera_zoom = current_location_2d.get_default_camera_zoom(minimum_zoom)
 	_set_player_position_2d(current_location_2d.get_spawn_position(spawn_name))
 	ignored_spawn_portal_2d = _find_portal_at_player_position_2d()
-	var titles: Array = INTERIOR_TITLES[scene_id]
+	var titles: Array = LOCATION_TITLES[scene_id]
 	_set_location_text(titles[0], titles[1])
 	_update_camera_2d(true)
 	_hide_context()
@@ -496,74 +546,16 @@ func _begin_location_change(next_scene_id: String, spawn_name: String) -> void:
 	tween.tween_callback(func() -> void: transition_in_progress = false)
 
 
-func _update_movement_3d() -> void:
-	var input_vector := _movement_input_vector()
-	player_is_moving = input_vector.length() > 0.05
-	if player_is_moving:
-		var direction := Vector3(input_vector.x, 0.0, input_vector.y).normalized()
-		player_3d.velocity = direction * player_speed_3d
-		_update_direction_3d(input_vector)
-	else:
-		player_3d.velocity = Vector3.ZERO
-	player_3d.move_and_slide()
-	player_3d.global_position.x = clamp(player_3d.global_position.x, -20.8, 20.8)
-	player_3d.global_position.z = clamp(player_3d.global_position.z, -15.6, 15.6)
-	player_3d.global_position.y = 0.05
-
-
-func _update_direction_3d(input_vector: Vector2) -> void:
-	if abs(input_vector.x) > abs(input_vector.y):
-		last_direction_3d = "side"
-		player_sprite_3d.flip_h = input_vector.x < 0.0
-	elif input_vector.y < 0.0:
-		last_direction_3d = "up"
-		player_sprite_3d.flip_h = false
-	else:
-		last_direction_3d = "down"
-		player_sprite_3d.flip_h = false
-
-
-func _update_player_visual_3d() -> void:
-	var target_animation := ("walk_" if player_is_moving else "idle_") + last_direction_3d
-	if player_sprite_3d.animation != target_animation:
-		player_sprite_3d.play(target_animation)
-	var stride := sin(Time.get_ticks_msec() / 1000.0 * 13.0)
-	player_sprite_3d.position.y = 1.2 + (abs(stride) * 0.045 if player_is_moving else 0.0)
-	player_shadow_3d.scale = Vector3(1.0 + (abs(stride) * 0.1 if player_is_moving else 0.0), 1.0, 1.0)
-
-
-func _update_interaction_3d(force := false) -> void:
-	if ignored_spawn_portal_3d != null and not ignored_spawn_portal_3d.contains_body(player_3d):
-		ignored_spawn_portal_3d = null
-	active_portal_3d = _find_overlapping_portal_3d()
-	if active_portal_3d == ignored_spawn_portal_3d:
-		active_portal_3d = null
-
-	if active_portal_3d != null:
-		_show_context(
-			active_portal_3d.portal_title_primary,
-			active_portal_3d.portal_title_secondary,
-			"%s\n%s" % [active_portal_3d.action_title_primary, active_portal_3d.action_title_secondary]
-		)
-	elif force or hint_panel.visible:
-		_hide_context()
-
-
-func _find_overlapping_portal_3d() -> Area3D:
-	if village == null:
-		return null
-	for portal in village.get_portals():
-		if portal.contains_body(player_3d):
-			return portal
-	return null
-
-
 func _update_movement_2d() -> void:
 	var input_vector := _movement_input_vector()
 	player_is_moving = input_vector.length() > 0.05
 	if player_is_moving:
 		var direction := input_vector.normalized()
-		player_2d.velocity = direction * player_speed_2d
+		var axis_scale := Vector2.ONE
+		if current_location_2d != null and current_location_2d.has_method("get_movement_scale"):
+			axis_scale = current_location_2d.get_movement_scale()
+		player_2d.velocity = direction * axis_scale * player_speed_2d
+		last_direction_2d = direction
 		if abs(direction.x) > 0.05:
 			facing_2d = 1.0 if direction.x > 0.0 else -1.0
 	else:
@@ -575,21 +567,73 @@ func _update_movement_2d() -> void:
 	player_2d.z_index = int(player_2d.global_position.y)
 
 
+func _update_movement_3d(delta: float) -> void:
+	var input_vector := _movement_input_vector()
+	player_is_moving = input_vector.length() > 0.05
+	if player_is_moving:
+		var direction := Vector3(input_vector.x, 0, input_vector.y).normalized()
+		player_3d.velocity.x = direction.x * player_speed_3d
+		player_3d.velocity.z = direction.z * player_speed_3d
+		_update_direction_3d(input_vector)
+	else:
+		player_3d.velocity.x = move_toward(player_3d.velocity.x, 0.0, player_speed_3d)
+		player_3d.velocity.z = move_toward(player_3d.velocity.z, 0.0, player_speed_3d)
+	if not player_3d.is_on_floor():
+		var gravity := float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
+		player_3d.velocity.y -= gravity * delta
+	else:
+		player_3d.velocity.y = -0.15
+	player_3d.move_and_slide()
+	player_3d.global_position.x = clampf(player_3d.global_position.x, -18.6, 18.6)
+	player_3d.global_position.z = clampf(player_3d.global_position.z, -10.6, 8.2)
+	if player_3d.global_position.y < -1.5:
+		player_3d.global_position = village.get_spawn_position("Start")
+		player_3d.velocity = Vector3.ZERO
+
+
+func _update_direction_3d(input_vector: Vector2) -> void:
+	if absf(input_vector.x) > absf(input_vector.y):
+		last_direction_3d = "side"
+		player_sprite_3d.flip_h = input_vector.x < 0.0
+	elif input_vector.y < 0.0:
+		last_direction_3d = "up"
+		player_sprite_3d.flip_h = false
+	else:
+		last_direction_3d = "down"
+		player_sprite_3d.flip_h = false
+
+
+func _update_player_visual_3d() -> void:
+	var animation_name := ("walk_" if player_is_moving else "idle_") + last_direction_3d
+	if player_sprite_3d.animation != animation_name:
+		player_sprite_3d.play(animation_name)
+	player_sprite_3d.speed_scale = 1.0
+	var render_position := player_3d.global_position + Vector3(0, PLAYER_SPRITE_CENTER_HEIGHT_3D, 0)
+	player_sprite_3d.global_position = render_position
+	player_sprite_3d.rotation = Vector3.ZERO
+	player_sprite_3d.scale = Vector3.ONE
+	var shadow_position := player_3d.global_position + Vector3(0, 0.035, 0)
+	player_shadow_3d.global_position = shadow_position
+	player_shadow_3d.scale = Vector3.ONE
+
+
 func _update_player_visual_2d() -> void:
-	var stride := sin(Time.get_ticks_msec() / 1000.0 * 16.0)
-	var squash: float = 0.975 + abs(stride) * 0.035 if player_is_moving else 1.0
-	var stretch: float = 1.02 - abs(stride) * 0.025 if player_is_moving else 1.0
-	if player_is_moving and player_sprite_2d.animation != "run":
-		player_sprite_2d.play("run")
-	elif not player_is_moving and player_sprite_2d.animation != "idle":
-		player_sprite_2d.play("idle")
-	player_sprite_2d.speed_scale = 1.35 if player_is_moving else 1.0
-	player_sprite_2d.flip_h = facing_2d < 0.0
-	player_sprite_2d.scale = Vector2(player_sprite_2d_base_scale * stretch, player_sprite_2d_base_scale * squash)
-	player_sprite_2d.position.x = stride * 2.0 if player_is_moving else 0.0
-	player_sprite_2d.position.y = -(PLAYER_SPRITE_HEIGHT_2D * squash) / 2.0
-	player_sprite_2d.rotation_degrees = stride * 2.8 if player_is_moving else 0.0
-	player_shadow_2d.scale = Vector2(1.0 + abs(stride) * 0.08, 1.0) if player_is_moving else Vector2.ONE
+	var depth_scale := 1.0
+	if current_location_2d != null and current_location_2d.has_method("get_actor_depth_scale"):
+		depth_scale = current_location_2d.get_actor_depth_scale(player_2d.global_position.y)
+	depth_scale = snappedf(depth_scale, 0.0625)
+	var direction_name := "side"
+	if abs(last_direction_2d.y) > abs(last_direction_2d.x):
+		direction_name = "down" if last_direction_2d.y > 0.0 else "up"
+	var animation_name := ("walk_" if player_is_moving else "idle_") + direction_name
+	if player_sprite_2d.animation != animation_name:
+		player_sprite_2d.play(animation_name)
+	player_sprite_2d.speed_scale = 1.0
+	player_sprite_2d.flip_h = direction_name == "side" and facing_2d < 0.0
+	player_sprite_2d.scale = Vector2.ONE * player_sprite_2d_base_scale * depth_scale
+	player_sprite_2d.position = Vector2(0.0, -PLAYER_SPRITE_HEIGHT_2D * depth_scale / 2.0).round()
+	player_sprite_2d.rotation = 0.0
+	player_shadow_2d.scale = Vector2.ONE * depth_scale
 
 
 func _update_interaction_2d(force := false) -> void:
@@ -611,19 +655,47 @@ func _update_interaction_2d(force := false) -> void:
 			"Hablar\nTalk"
 		)
 	elif active_portal_2d != null:
-		_show_context("Volver a la plaza", "Return to the village", "Salir\nExit")
+		if current_scene_id == "village":
+			var destination_titles: Array = LOCATION_TITLES.get(active_portal_2d.destination_scene, [active_portal_2d.portal_title, "Enter"])
+			_show_context(active_portal_2d.portal_title, destination_titles[1], "Entrar\nEnter")
+		else:
+			_show_context("Volver a la plaza", "Return to the village", "Salir\nExit")
 	elif force or hint_panel.visible:
 		_hide_context()
+
+
+func _update_interaction_3d(force := false) -> void:
+	if ignored_spawn_portal_3d != null and not ignored_spawn_portal_3d.contains_body(player_3d):
+		ignored_spawn_portal_3d = null
+	active_portal_3d = _find_overlapping_portal_3d()
+	if active_portal_3d == ignored_spawn_portal_3d:
+		active_portal_3d = null
+	if active_portal_3d != null:
+		_show_context(
+			active_portal_3d.portal_title_primary,
+			active_portal_3d.portal_title_secondary,
+			"%s\n%s" % [active_portal_3d.action_title_primary, active_portal_3d.action_title_secondary]
+		)
+	elif force or hint_panel.visible:
+		_hide_context()
+
+
+func _find_overlapping_portal_3d() -> Area3D:
+	if village == null:
+		return null
+	for portal in village.get_portals():
+		if portal.contains_body(player_3d):
+			return portal
+	return null
 
 
 func _use_primary_action() -> void:
 	if active_mode == "3d" and active_portal_3d != null:
 		_begin_location_change(active_portal_3d.destination_scene, active_portal_3d.destination_spawn)
-	elif active_mode == "2d":
-		if active_character_2d != null:
-			_open_practice_prompt(active_character_2d)
-		elif active_portal_2d != null:
-			_begin_location_change(active_portal_2d.destination_scene, active_portal_2d.destination_spawn)
+	elif active_character_2d != null:
+		_open_practice_prompt(active_character_2d)
+	elif active_portal_2d != null:
+		_begin_location_change(active_portal_2d.destination_scene, active_portal_2d.destination_spawn)
 
 
 func _show_context(primary: String, secondary: String, button_text: String) -> void:
@@ -694,8 +766,8 @@ func _clamp_player_to_map_2d() -> void:
 		return
 	var map_size: Vector2 = current_location_2d.get_world_size()
 	player_2d.global_position = Vector2(
-		clamp(player_2d.global_position.x, 48.0, map_size.x - 48.0),
-		clamp(player_2d.global_position.y, 58.0, map_size.y - 58.0)
+		clamp(player_2d.global_position.x, 24.0, map_size.x - 24.0),
+		clamp(player_2d.global_position.y, 29.0, map_size.y - 29.0)
 	)
 
 
@@ -745,17 +817,20 @@ func _portal_contains_point_2d(portal: Area2D, world_position: Vector2) -> bool:
 func _update_camera_2d(force_camera := false) -> void:
 	if current_location_2d == null or active_mode != "2d":
 		return
-	var target := _clamped_camera_position_2d(player_2d.global_position)
+	var focus_position := player_2d.global_position
+	if current_location_2d.has_method("get_camera_target"):
+		focus_position = current_location_2d.get_camera_target(focus_position)
+	var target := _clamped_camera_position_2d(focus_position)
 	camera_2d.zoom = Vector2.ONE * camera_zoom
 	if force_camera:
-		camera_2d.global_position = target
+		camera_2d.global_position = target.round()
 	else:
-		camera_2d.global_position = camera_2d.global_position.lerp(target, 0.18)
+		camera_2d.global_position = camera_2d.global_position.lerp(target, 0.18).round()
 
 
 func _clamped_camera_position_2d(target: Vector2) -> Vector2:
 	var map_size: Vector2 = current_location_2d.get_world_size()
-	var visible_size := get_viewport().get_visible_rect().size / camera_zoom
+	var visible_size := Vector2(WORLD_RENDER_SIZE) / camera_zoom
 	var center := map_size / 2.0
 	var x: float = center.x if visible_size.x >= map_size.x else clamp(target.x, visible_size.x / 2.0, map_size.x - visible_size.x / 2.0)
 	var y: float = center.y if visible_size.y >= map_size.y else clamp(target.y, visible_size.y / 2.0, map_size.y - visible_size.y / 2.0)
@@ -766,13 +841,28 @@ func _minimum_camera_zoom_2d() -> float:
 	if current_location_2d == null:
 		return MIN_CAMERA_ZOOM
 	var map_size: Vector2 = current_location_2d.get_world_size()
-	var viewport_size := get_viewport().get_visible_rect().size + Vector2.ONE * CAMERA_EDGE_PADDING
-	return max(viewport_size.x / map_size.x, viewport_size.y / map_size.y, MIN_CAMERA_ZOOM)
+	var viewport_size := Vector2(WORLD_RENDER_SIZE) + Vector2.ONE * CAMERA_EDGE_PADDING
+	var fitted_zoom: float = maxf(maxf(viewport_size.x / map_size.x, viewport_size.y / map_size.y), MIN_CAMERA_ZOOM)
+	if current_location_2d.has_method("get_minimum_camera_zoom"):
+		return current_location_2d.get_minimum_camera_zoom(fitted_zoom)
+	return fitted_zoom
 
 
 func _set_zoom_2d(value: float) -> void:
+	if not _camera_zoom_allowed_2d():
+		camera_zoom = current_location_2d.get_default_camera_zoom(1.0) if current_location_2d != null else 1.0
+		_update_camera_2d(true)
+		return
 	camera_zoom = clamp(value, _minimum_camera_zoom_2d(), MAX_CAMERA_ZOOM)
 	_update_camera_2d(true)
+
+
+func _camera_zoom_allowed_2d() -> bool:
+	if active_mode != "2d":
+		return false
+	if current_location_2d == null or not current_location_2d.has_method("is_camera_zoom_allowed"):
+		return true
+	return current_location_2d.is_camera_zoom_allowed()
 
 
 func _update_pinch_state() -> void:
@@ -868,71 +958,34 @@ func _decline_practice_prompt() -> void:
 	practice_prompt_panel.visible = false
 
 
-func _build_player_sprite_frames_3d() -> SpriteFrames:
-	var frames := SpriteFrames.new()
-	if frames.has_animation("default"):
-		frames.remove_animation("default")
-	var side_idle: Texture2D = load(PLAYER_TEXTURE)
-	var side_run: Texture2D = load(PLAYER_RUN_TEXTURE)
-	var front_run: Texture2D = load(PLAYER_RUN_FRONT_TEXTURE)
-	var back_run: Texture2D = load(PLAYER_RUN_BACK_TEXTURE)
-	_add_idle_animation(frames, "idle_side", side_idle)
-	_add_atlas_animation(frames, "walk_side", side_run, 10.0)
-	_add_idle_animation(frames, "idle_down", _atlas_frame(front_run, 0))
-	_add_atlas_animation(frames, "walk_down", front_run, 9.0)
-	_add_idle_animation(frames, "idle_up", _atlas_frame(back_run, 0))
-	_add_atlas_animation(frames, "walk_up", back_run, 9.0)
-	return frames
-
-
-func _add_idle_animation(frames: SpriteFrames, animation_name: String, texture: Texture2D) -> void:
-	frames.add_animation(animation_name)
-	frames.set_animation_speed(animation_name, 1.0)
-	frames.set_animation_loop(animation_name, true)
-	frames.add_frame(animation_name, texture)
-
-
-func _add_atlas_animation(frames: SpriteFrames, animation_name: String, texture: Texture2D, speed: float) -> void:
-	frames.add_animation(animation_name)
-	frames.set_animation_speed(animation_name, speed)
-	frames.set_animation_loop(animation_name, true)
-	for frame_index in range(PLAYER_RUN_FRAME_COUNT):
-		frames.add_frame(animation_name, _atlas_frame(texture, frame_index))
-
-
-func _atlas_frame(texture: Texture2D, frame_index: int) -> AtlasTexture:
-	var frame := AtlasTexture.new()
-	frame.atlas = texture
-	var frame_width := float(texture.get_width()) / PLAYER_RUN_FRAME_COUNT
-	frame.region = Rect2(frame_width * frame_index, 0, frame_width, texture.get_height())
-	return frame
-
-
 func _build_player_sprite_frames_2d() -> SpriteFrames:
 	var frames := SpriteFrames.new()
 	if frames.has_animation("default"):
 		frames.remove_animation("default")
-	var idle_texture: Texture2D = load(PLAYER_TEXTURE)
-	frames.add_animation("idle")
-	frames.set_animation_speed("idle", 1.0)
-	frames.set_animation_loop("idle", true)
-	frames.add_frame("idle", idle_texture)
-	var run_texture: Texture2D = load(PLAYER_RUN_TEXTURE)
-	frames.add_animation("run")
-	frames.set_animation_speed("run", 10.0)
-	frames.set_animation_loop("run", true)
-	for frame_index in range(PLAYER_RUN_FRAME_COUNT):
-		var frame := AtlasTexture.new()
-		frame.atlas = run_texture
-		frame.region = Rect2(float(run_texture.get_width()) / PLAYER_RUN_FRAME_COUNT * frame_index, 0, float(run_texture.get_width()) / PLAYER_RUN_FRAME_COUNT, run_texture.get_height())
-		frames.add_frame("run", frame)
+	_add_directional_animation(frames, "side", load(PLAYER_RUN_TEXTURE))
+	_add_directional_animation(frames, "down", load(PLAYER_RUN_FRONT_TEXTURE))
+	_add_directional_animation(frames, "up", load(PLAYER_RUN_BACK_TEXTURE))
 	return frames
 
 
-func _scale_for_texture_height(texture: Texture2D, height: float) -> float:
-	if texture == null or texture.get_height() <= 0:
-		return 1.0
-	return height / float(texture.get_height())
+func _add_directional_animation(frames: SpriteFrames, direction_name: String, sheet: Texture2D) -> void:
+	var pixel_frames: Array[Texture2D] = []
+	for frame_index in range(PLAYER_RUN_FRAME_COUNT):
+		var frame := AtlasTexture.new()
+		frame.atlas = sheet
+		frame.region = Rect2(frame_index * PLAYER_FRAME_SIZE.x, 0, PLAYER_FRAME_SIZE.x, PLAYER_FRAME_SIZE.y)
+		pixel_frames.append(frame)
+	var idle_name := "idle_" + direction_name
+	frames.add_animation(idle_name)
+	frames.set_animation_speed(idle_name, 1.0)
+	frames.set_animation_loop(idle_name, true)
+	frames.add_frame(idle_name, pixel_frames[0])
+	var walk_name := "walk_" + direction_name
+	frames.add_animation(walk_name)
+	frames.set_animation_speed(walk_name, PLAYER_ANIMATION_FPS)
+	frames.set_animation_loop(walk_name, true)
+	for frame in pixel_frames:
+		frames.add_frame(walk_name, frame)
 
 
 func _ellipse_polygon(size: Vector2, color: Color) -> Polygon2D:
@@ -951,10 +1004,12 @@ func _panel_style(background: Color, border: Color, border_width: int, radius: i
 	style.bg_color = background
 	style.border_color = border
 	style.set_border_width_all(border_width)
-	style.corner_radius_top_left = radius
-	style.corner_radius_top_right = radius
-	style.corner_radius_bottom_left = radius
-	style.corner_radius_bottom_right = radius
-	style.shadow_color = Color(0.04, 0.02, 0.03, 0.5)
-	style.shadow_size = 5
+	var pixel_radius := mini(radius, 2)
+	style.corner_radius_top_left = pixel_radius
+	style.corner_radius_top_right = pixel_radius
+	style.corner_radius_bottom_left = pixel_radius
+	style.corner_radius_bottom_right = pixel_radius
+	style.shadow_color = Color(0.04, 0.02, 0.03, 0.34)
+	style.shadow_size = 2
+	style.shadow_offset = Vector2(2, 2)
 	return style
